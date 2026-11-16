@@ -18,14 +18,33 @@ help:
 watch:
 	@$(SPHINXWATCH) "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O) --port 3000 --open-browser
 
-.PHONY: help doxygen board-configs Makefile
+.PHONY: help doxygen board-configs test-platforms zephyr-tag Makefile
+
+# Zephyr checkout used by twister to work out which platforms each test runs on.
+ZEPHYR_BASE ?= $(abspath $(CURDIR)/../../zephyr)
 
 # Generate auto-generated board configuration documentation
 board-configs:
 	@echo "Generating board configuration documentation..."
 	@cd .. && python scripts/generate_board_docs_rst.py
 
-doxygen:
+# Generate the per-test-group platform list (_generated/ is gitignored)
+test-platforms:
+	@python3 ../scripts/gen_test_platforms.py --zephyr-base "$(ZEPHYR_BASE)" \
+		--output _generated/test_platforms.dox
+
+# Fetch Zephyr's published doxygen tag file so names such as zassert_equal link to the
+# Zephyr docs. Fetched once; delete _generated/zephyr.tag to refresh it.
+zephyr-tag:
+	@mkdir -p _generated
+	@test -s _generated/zephyr.tag || \
+		(curl -fsSL -o _generated/zephyr.tag.part \
+			https://docs.zephyrproject.org/latest/doxygen/html/zephyr.tag && \
+		 mv _generated/zephyr.tag.part _generated/zephyr.tag) || \
+		(rm -f _generated/zephyr.tag.part; \
+		 echo "zephyr-tag: could not download zephyr.tag" >&2; exit 1)
+
+doxygen: test-platforms zephyr-tag
 	doxygen Doxyfile
 	@mkdir -p "$(BUILDDIR)/html/doxygen"
 	cp -r _build_doxygen/html/* "$(BUILDDIR)/html/doxygen/"
