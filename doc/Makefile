@@ -18,7 +18,7 @@ help:
 watch:
 	@$(SPHINXWATCH) "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O) --port 3000 --open-browser
 
-.PHONY: help doxygen board-configs test-platforms zephyr-tag Makefile
+.PHONY: help doxygen board-configs ci-status test-platforms zephyr-tag Makefile
 
 # Zephyr checkout used by twister to work out which platforms each test runs on.
 ZEPHYR_BASE ?= $(abspath $(CURDIR)/../../zephyr)
@@ -28,10 +28,15 @@ board-configs:
 	@echo "Generating board configuration documentation..."
 	@cd .. && python scripts/generate_board_docs_rst.py
 
+# Last passing run on main for each test (never fails the build; see fetch_ci_status.py)
+ci-status:
+	@mkdir -p _generated
+	@python3 ../scripts/fetch_ci_status.py --output _generated/ci_status.json
+
 # Generate the per-test-group platform list (_generated/ is gitignored)
-test-platforms:
+test-platforms: ci-status
 	@python3 ../scripts/gen_test_platforms.py --zephyr-base "$(ZEPHYR_BASE)" \
-		--output _generated/test_platforms.dox
+		--output _generated/test_platforms.dox --ci-status _generated/ci_status.json
 
 # Fetch Zephyr's published doxygen tag file so names such as zassert_equal link to the
 # Zephyr docs. Fetched once; delete _generated/zephyr.tag to refresh it.
