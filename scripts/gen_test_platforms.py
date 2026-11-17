@@ -72,14 +72,13 @@ def suite_dir(zephyr_base: Path, path: str) -> Path:
 def display_name(platform: str) -> str:
     """Shorten a twister platform name for the docs.
 
-    The "@revision" suffix is always dropped. A two-part name is board/soc, so the SoC
-    is dropped too: "nucleo_u385rg_q@D/stm32u385xx" -> "nucleo_u385rg_q". Longer names
-    (board/soc/variant, e.g. "tt_mimir/tt_mimir/smc") are kept whole, since the variant
-    says which build actually runs.
+    The "@revision" suffix is kept, since it tells apart boards such as the Blackhole
+    P-series ("tt_blackhole@p100a/tt_blackhole/smc"). A two-part name is board/soc, so the
+    SoC is dropped: "nucleo_u385rg_q@D/stm32u385xx" -> "nucleo_u385rg_q@D". Longer names
+    (board/soc/variant) are kept whole, since the variant says which build actually runs.
     """
-    name = re.sub(r"@[^/]*", "", platform)
-    parts = name.split("/")
-    return parts[0] if len(parts) == 2 else name
+    parts = platform.split("/")
+    return parts[0] if len(parts) == 2 else platform
 
 
 def documented_groups(directory: Path) -> set:
@@ -94,15 +93,40 @@ def documented_groups(directory: Path) -> set:
     return groups
 
 
+def board_of(platform: str) -> str:
+    """The board part of a twister platform name: "tt_mimir/tt_mimir/smc" -> "tt_mimir"."""
+    return re.split(r"[/@]", platform, maxsplit=1)[0]
+
+
+# Boards outside this repository whose results are documented: the nucleo we run
+# hardware-free tests on, and native_sim.
+EXTRA_SHOWN_BOARDS = {"nucleo_u385rg_q", "native_sim"}
+
+
+def shown_boards() -> set:
+    """Boards whose platforms appear in the docs: the boards this repository defines
+    (boards/tenstorrent/*), plus EXTRA_SHOWN_BOARDS. Other boards that twister selects
+    (e.g. Zephyr's own boards, picked up by the gpio-emul filter in pgood) are left out."""
+    boards = {d.name for d in (REPO_ROOT / "boards" / "tenstorrent").iterdir() if d.is_dir()}
+    return boards | EXTRA_SHOWN_BOARDS
+
+
+def is_shown(platform: str, boards: set) -> bool:
+    return board_of(platform) in boards
+
+
 def collect(report: dict, zephyr_base: Path) -> tuple[dict, list]:
     """Return ({group: {platform: [(suite name, raw platform), ...]}}, undocumented dirs)."""
     groups: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     undocumented = []
+    boards = shown_boards()
     for suite in report["testsuites"]:
         directory = suite_dir(zephyr_base, suite["path"])
         found = documented_groups(directory)
         if not found:
             undocumented.append(os.path.relpath(directory, REPO_ROOT))
+            continue
+        if not is_shown(suite["platform"], boards):
             continue
         platform = display_name(suite["platform"])
         for group in found:
@@ -126,6 +150,18 @@ NO_RESULT = "⚠️"  # yellow warning: no pass or fail recorded on main
 UNKNOWN = "—"  # em dash: CI status could not be read
 
 
+def ci_entry(ci: dict, name: str, raw: str):
+    """The CI result for a suite on a platform, or None.
+
+    twister -l names native_sim "native_sim/native/64", but a run records the same suite
+    as "native_sim/native", so fall back to that name.
+    """
+    entry = ci["results"].get(f"{name}|{raw}")
+    if entry is None and raw.endswith("/64"):
+        entry = ci["results"].get(f"{name}|{raw[:-len('/64')]}")
+    return entry
+
+
 def platform_row(platform: str, sources: list, ci: dict) -> str:
     """One table row: the board, its result on main, and a link to the relevant run.
 
@@ -133,10 +169,11 @@ def platform_row(platform: str, sources: list, ci: dict) -> str:
     link goes to that run. A green check links to the newest passing run. A yellow
     warning means nothing on main has passed or failed here yet.
     """
+    # Doxygen reads a bare "@" as a command, so "tt_blackhole@p100a" needs "@@" to render.
+    platform = platform.replace("@", "@@")
     if ci.get("generated") is None:
         return f" * | {platform} | {UNKNOWN} | Not Available |"
-    entries = [ci["results"][f"{name}|{raw}"] for name, raw in sources
-               if f"{name}|{raw}" in ci["results"]]
+    entries = [e for e in (ci_entry(ci, name, raw) for name, raw in sources) if e]
     failed = [e["latest"] for e in entries if e["latest"]["status"] in ("failed", "error")]
     passing = [e["passing"] for e in entries if "passing" in e]
     if failed:
