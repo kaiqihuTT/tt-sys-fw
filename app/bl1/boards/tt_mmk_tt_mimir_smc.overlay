@@ -18,6 +18,13 @@
 	init-metadata;
 };
 
+/* GDDR bring-up waits for Keraunos to send the params, so BL1 starts memc itself
+ * (device_init()) instead of letting it initialize at boot.
+ */
+&memc {
+	zephyr,deferred-init;
+};
+
 &d2d0 {
 	status = "okay";
 };
